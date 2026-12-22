@@ -1,0 +1,15 @@
+*
+!/.gitignore
+!/assets/
+!/assets/*.png
+!/private-mode/
+!/private-mode/SKILL.md
+!/private-mode/agents/
+!/private-mode/agents/openai.yaml
+!/presence.py
+!/privacy.py
+!/Setup.cmd
+!/Remove.cmd
+!/README.md
+!/tests/
+!/tests/*.py

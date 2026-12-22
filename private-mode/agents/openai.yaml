@@ -1,0 +1,4 @@
+interface:
+  display_name: "Private Mode"
+  short_description: "Hide this Codex thread from Discord Rich Presence"
+  default_prompt: "Use $private-mode to hide this thread from Discord."
