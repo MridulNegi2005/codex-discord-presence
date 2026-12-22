@@ -16,6 +16,14 @@ def save(path, data):
     tmp.write_text(json.dumps(data, indent=2))
     tmp.replace(path)
 
+def short_tokens(count):
+    if count < 1000:
+        return str(count)
+    for unit, suffix in ((10**12, "T"), (10**9, "B"), (10**6, "M"), (1000, "K")):
+        if count >= unit - unit // 20000:
+            tenths = (count * 10 + unit // 2) // unit
+            return f"{tenths // 10}.{tenths % 10}".removesuffix(".0") + suffix
+
 class OpenChat:
     def __init__(self):
         self.files = {}
@@ -159,7 +167,7 @@ class Logs:
         total = mains + subs
         agents = f"{total} agent{'s' if total != 1 else ''} ({mains} main + {subs} sub)"
         return dict(assets=assets, details=f'Working in "{label}"' if label else "Working in Codex",
-                    state=f"{self.tokens:,} tokens today · {state} · {agents}",
+                    state=f"{short_tokens(self.tokens)} tokens today · {state} · {agents}",
                     timestamps={"start":int(now-seconds)})
 
 class Discord:
@@ -283,7 +291,7 @@ def main():
                     reply = d.publish(card)
                     last,sent = card,tick
                     images=(reply.get("data") or {}).get("assets") or {}
-                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],details_match=(reply.get("data") or {}).get("details")==card["details"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
+                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],state_match=(reply.get("data") or {}).get("state")==card["state"],details_match=(reply.get("data") or {}).get("details")==card["details"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
                     if images and not (ROOT/"flat-verified.json").exists():
                         import urllib.request
                         checks={}
