@@ -5,7 +5,7 @@ import psutil, win32pipe, win32event, win32api
 from contextlib import closing
 
 ROOT = Path(__file__).resolve().parent
-HOME = Path(os.getenv("CODEX_HOME", "D:/agent-homes/codex"))
+HOME = Path(os.getenv("CODEX_HOME", ROOT.joinpath("codex-home.txt").read_text().strip() if (ROOT/"codex-home.txt").exists() else Path.home()/".codex"))
 CONFIG = ROOT / "settings.json"
 CLOCK = ROOT / "today.json"
 START = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/CodexPresence.lnk"
@@ -94,40 +94,13 @@ class Logs:
         if now-stamp > 300:
             state = "Idle"
         label = (title or "").strip().replace("\n"," ")[:120] if titles else ""
-        assets = dict(large_text="Codex", small_text=state)
+        base = "https://raw.githubusercontent.com/MridulNegi2005/codex-discord-presence/main/assets/"
+        badge = {"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[state]
+        assets = dict(large_text="Codex", small_text=state,
+                      large_image=base+"large.png", small_image=base+badge+".png")
         return dict(assets=assets, details=label if len(label)>1 else "Working in Codex",
                     state=f"{self.tokens:,} tokens today · {state}",
                     timestamps={"start":int(now-seconds)})
-
-class Artwork:
-    def __init__(self):
-        self.check_at = 0
-        self.urls = {}
-
-    def apply(self,card,client):
-        import subprocess
-        if time.monotonic() >= self.check_at:
-            self.check_at = time.monotonic()+30
-            try:
-                result = subprocess.check_output(["gh","api","repos/MridulNegi2005/codex-discord-presence/contents/assets"],
-                    creationflags=subprocess.CREATE_NO_WINDOW,timeout=8,stderr=subprocess.DEVNULL)
-                urls = {entry["name"]:entry["download_url"] for entry in json.loads(result)}
-                for name in ("large","thinking","tools","waiting","idle"):
-                    if not urls[name+".png"].startswith("https://raw.githubusercontent.com/MridulNegi2005/codex-discord-presence/"):
-                        raise ValueError()
-                self.urls = urls
-                self.check_at = time.monotonic()+180
-            except Exception:
-                if not self.urls:
-                    card.pop("assets",None)
-                    return
-        if not self.urls:
-            card.pop("assets",None)
-            return
-        assets=card["assets"]
-        key={"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[assets["small_text"]]
-        assets["large_image"]=self.urls["large.png"]
-        assets["small_image"]=self.urls[key+".png"]
 
 class Discord:
     def __init__(self, index, client):
@@ -218,8 +191,6 @@ def main():
                     old.publish(None)
                 finally:
                     old.f.close()
-            if cfg!=settings:
-                artwork=Artwork()
             cfg = settings
             today = dt.date.today()
             if today!=day:
@@ -248,13 +219,12 @@ def main():
                     d = connect(cfg["client"],cfg["user"])
                     last = None
                 card = logs.card(time.time(),seconds,cfg["titles"])
-                artwork.apply(card,cfg["client"])
                 if last!=card or tick-sent>=60:
                     reply = d.publish(card)
                     last,sent = card,tick
                     images=(reply.get("data") or {}).get("assets") or {}
                     save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
-                    if images and not (ROOT/"verified.json").exists():
+                    if images and not (ROOT/"public-verified.json").exists():
                         import urllib.request
                         checks={}
                         for key in ("large_image","small_image"):
@@ -268,7 +238,7 @@ def main():
                                 except Exception:
                                     pass
                         if len(checks)==2:
-                            save(ROOT/"verified.json",checks)
+                            save(ROOT/"public-verified.json",checks)
             else:
                 previous = None
         except Exception as e:
