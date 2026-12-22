@@ -261,8 +261,10 @@ def main():
                             value=images.get(key,"")
                             if value.startswith("mp:external/"):
                                 try:
-                                    with urllib.request.urlopen("https://media.discordapp.net/"+value[3:],timeout=4) as f:
-                                        checks[key]=len(f.read())
+                                    with urllib.request.urlopen(urllib.request.Request("https://media.discordapp.net/"+value[3:],headers={"User-Agent":"CodexPresence/1.0"}),timeout=4) as f:
+                                        data=f.read()
+                                        if data.startswith(b"\x89PNG"):
+                                            checks[key]=len(data)
                                 except Exception:
                                     pass
                         if len(checks)==2:
@@ -291,3 +293,4 @@ if __name__=="__main__":
         print("Codex running:",running(),logs.card(time.time(),0))
     else:
         main()
+
