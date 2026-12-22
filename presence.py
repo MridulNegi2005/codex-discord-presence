@@ -27,11 +27,14 @@ class Logs:
     def scan(self, day):
         midnight = dt.datetime.combine(day, dt.time()).timestamp()
         with closing(sqlite3.connect((HOME/"state_5.sqlite").as_uri()+"?mode=ro", uri=True, timeout=1)) as db:
-            rows = db.execute("select rollout_path, title, id, source, updated_at_ms from threads where updated_at>=? order by updated_at_ms desc", (midnight,)).fetchall()
+            rows = db.execute("select rollout_path, name, id, source, updated_at_ms from threads where updated_at>=? order by updated_at_ms desc", (midnight,)).fetchall()
         private = {x.name for x in (ROOT/"private").glob("*")}
         def excluded(thread, source):
             return thread in private or any(i in source for i in private)
         self.hidden = bool(rows and excluded(rows[0][2],rows[0][3]))
+        main = next((r for r in rows if not r[3].startswith('{"subagent"')), None)
+        if main and excluded(main[2],main[3]):
+            self.hidden = True
         self.latest = (0,"Idle","")
         self.tokens = 0
         for path, title, thread, source, updated in rows:
@@ -61,9 +64,13 @@ class Logs:
             except OSError:
                 continue
             finally:
+                self.latest = (*self.latest[:2], title)
                 self.states[thread] = self.latest
-                self.latest = max(before,self.latest)
+                self.latest = max(before,self.latest,key=lambda item:item[0]) if not source.startswith('{"subagent"') else before
                 self.tokens += self.totals.get(thread,0)
+
+        if main and not self.hidden:
+            self.latest = self.states.get(main[2], (0,"Idle",main[1]))
 
     def event(self, row, day, title):
         stamp = dt.datetime.fromisoformat(row["timestamp"]).astimezone()
@@ -93,12 +100,14 @@ class Logs:
         stamp, state, title = self.latest
         if now-stamp > 300:
             state = "Idle"
-        label = (title or "").strip().replace("\n"," ")[:120] if titles else ""
+        label = " ".join((title or "").split()) if titles else ""
+        if len(label.encode("utf8")) > 115:
+            label = label.encode("utf8")[:112].decode("utf8","ignore") + "…"
         base = "https://raw.githubusercontent.com/MridulNegi2005/codex-discord-presence/main/assets/"
         badge = {"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[state]
         assets = dict(large_text="Codex", small_text=state,
                       large_image=base+"large.png", small_image=base.replace("/main/", "/f20ca3366401aad66c8da01f54d4e889bbb6cda8/")+badge+".png")
-        return dict(assets=assets, details=label if len(label)>1 else "Working in Codex",
+        return dict(assets=assets, details=f'Working in "{label}"' if label else "Working in Codex",
                     state=f"{self.tokens:,} tokens today · {state}",
                     timestamps={"start":int(now-seconds)})
 
@@ -223,7 +232,7 @@ def main():
                     reply = d.publish(card)
                     last,sent = card,tick
                     images=(reply.get("data") or {}).get("assets") or {}
-                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
+                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],details_match=(reply.get("data") or {}).get("details")==card["details"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
                     if images and not (ROOT/"flat-verified.json").exists():
                         import urllib.request
                         checks={}

@@ -3,7 +3,7 @@ with tempfile.TemporaryDirectory(dir='work') as tmp:
     p.ROOT=p.HOME=p.Path(tmp).resolve()
     q.__file__=str(p.ROOT/'privacy.py')
     db=sqlite3.connect(p.ROOT/'state_5.sqlite')
-    db.execute('create table threads(rollout_path,title,id,source,updated_at_ms,updated_at,archived)')
+    db.execute('create table threads(rollout_path,name,id,source,updated_at_ms,updated_at,archived)')
     ids=[]
     for i in (1,2):
         tid=str(uuid.uuid4())
@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(dir='work') as tmp:
         assert logs.tokens==total and logs.hidden==hidden,(logs.tokens,logs.hidden)
         card=logs.card(stamp.timestamp(),60,True)
         if hidden: assert card is None
-        else: assert card['details']=='title2'
+        else: assert card['details']=='Working in "title2"'
     check(3,False)
     os.environ['CODEX_THREAD_ID']=ids[1]
     q.command('on')
