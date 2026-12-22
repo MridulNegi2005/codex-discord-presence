@@ -1,6 +1,7 @@
 import datetime as dt
 import json, os, sqlite3, struct, sys, time, uuid, traceback
 from pathlib import Path
+import re
 import psutil, win32pipe, win32event, win32api
 from contextlib import closing
 
@@ -15,8 +16,45 @@ def save(path, data):
     tmp.write_text(json.dumps(data, indent=2))
     tmp.replace(path)
 
+class OpenChat:
+    def __init__(self):
+        self.files = {}
+        self.refresh = 0
+        self.last = ("", None)
+
+    def read(self):
+        if time.monotonic() >= self.refresh:
+            self.refresh = time.monotonic()+15
+            base = Path(os.environ["LOCALAPPDATA"])/"Packages"
+            processes = {p.pid:p.create_time() for p in psutil.process_iter(["name"]) if (p.info["name"] or "").lower() in ("chatgpt.exe","codex.exe")}
+            for folder in base.glob("OpenAI.Codex_*/LocalCache/Local/Codex/Logs"):
+                for path in folder.glob("*/*/*/codex-desktop-*-t0-*.log"):
+                    pid = int(path.name.split("-t0-")[0].split("-")[-1])
+                    if pid in processes and path.stat().st_mtime >= processes[pid]:
+                        self.files.setdefault(path,0)
+        for path, offset in list(self.files.items()):
+            try:
+                if path.stat().st_size == offset:
+                    continue
+                with path.open("rb") as f:
+                    f.seek(offset)
+                    for line in f:
+                        if not line.endswith(b"\n"):
+                            break
+                        self.files[path] += len(line)
+                        if b"received browser sidebar owner sync" in line and b"ownerRoutePath=" in line:
+                            stamp = line[:24].decode("ascii","ignore")
+                            match = re.search(rb"ownerRoutePath=/local/([0-9a-f-]{36})",line)
+                            if stamp >= self.last[0]:
+                                self.last = stamp, match[1].decode() if match else ""
+            except OSError:
+                self.files.pop(path,None)
+        return self.last[1]
+
 class Logs:
     def __init__(self):
+        self.view = OpenChat()
+        self.counts = [0,0]
         self.offsets = {}
         self.states = {}
         self.totals = {}
@@ -26,14 +64,19 @@ class Logs:
 
     def scan(self, day):
         midnight = dt.datetime.combine(day, dt.time()).timestamp()
+        selected = self.view.read()
         with closing(sqlite3.connect((HOME/"state_5.sqlite").as_uri()+"?mode=ro", uri=True, timeout=1)) as db:
-            rows = db.execute("select rollout_path, name, id, source, updated_at_ms from threads where updated_at>=? order by updated_at_ms desc", (midnight,)).fetchall()
+            rows = db.execute("select rollout_path, name, id, source, updated_at_ms from threads where updated_at>=? or id=? order by updated_at_ms desc", (midnight,selected)).fetchall()
         private = {x.name for x in (ROOT/"private").glob("*")}
         def excluded(thread, source):
             return thread in private or any(i in source for i in private)
-        self.hidden = bool(rows and excluded(rows[0][2],rows[0][3]))
-        main = next((r for r in rows if not r[3].startswith('{"subagent"')), None)
-        if main and excluded(main[2],main[3]):
+        self.counts = [0,0]
+        if selected is None:
+            main = next((r for r in rows if not r[3].startswith('{"subagent"')), None)
+        else:
+            main = next((r for r in rows if r[2]==selected), None)
+        self.hidden = bool(selected in private or (main and excluded(main[2],main[3])))
+        if selected is None and rows and excluded(rows[0][2],rows[0][3]):
             self.hidden = True
         self.latest = (0,"Idle","")
         self.tokens = 0
@@ -68,7 +111,12 @@ class Logs:
                 self.states[thread] = self.latest
                 self.latest = max(before,self.latest,key=lambda item:item[0]) if not source.startswith('{"subagent"') else before
                 self.tokens += self.totals.get(thread,0)
+                stamp, state, _ = self.states[thread]
+                if time.time()-stamp < 300 and state not in ("Idle","Waiting for you"):
+                    self.counts[int(source.startswith('{"subagent"'))] += 1
 
+        if selected is not None and main is None:
+            self.latest = (0,"Idle","")
         if main and not self.hidden:
             self.latest = self.states.get(main[2], (0,"Idle",main[1]))
 
@@ -107,8 +155,11 @@ class Logs:
         badge = {"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[state]
         assets = dict(large_text="Codex", small_text=state,
                       large_image=base+"large.png", small_image=base.replace("/main/", "/f20ca3366401aad66c8da01f54d4e889bbb6cda8/")+badge+".png")
+        mains, subs = self.counts
+        total = mains + subs
+        agents = f"{total} agent{'s' if total != 1 else ''} ({mains} main + {subs} sub)"
         return dict(assets=assets, details=f'Working in "{label}"' if label else "Working in Codex",
-                    state=f"{self.tokens:,} tokens today · {state}",
+                    state=f"{self.tokens:,} tokens today · {state} · {agents}",
                     timestamps={"start":int(now-seconds)})
 
 class Discord:

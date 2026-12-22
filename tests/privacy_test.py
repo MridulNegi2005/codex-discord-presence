@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory(dir='work') as tmp:
         db.execute('insert into threads values(?,?,?,?,?,?,0)',(str(path),'title'+str(i),tid,'vscode',i,stamp.timestamp()))
     db.commit()
     logs=p.Logs()
+    logs.view.read=lambda:None
     def check(total,hidden):
         logs.scan(dt.date.today())
         assert logs.tokens==total and logs.hidden==hidden,(logs.tokens,logs.hidden)
@@ -26,11 +27,30 @@ with tempfile.TemporaryDirectory(dir='work') as tmp:
     check(1,True)
     assert logs.latest[2]=='title1'
     logs=p.Logs()
+    logs.view.read=lambda:None
     check(1,True)
     q.command('off')
     check(3,False)
     os.environ['CODEX_THREAD_ID']=ids[0]
     q.command('on')
     check(2,False)
+    logs.view.read=lambda:ids[0]
+    logs.scan(dt.date.today())
+    assert logs.hidden
+    q.command('off')
+    for parent,kind in [(ids[1],"task_started"),(ids[0],"task_started"),(ids[1],"task_complete")]:
+        child=str(uuid.uuid4())
+        path=p.ROOT/child
+        path.write_text(json.dumps(dict(timestamp=stamp.isoformat(),type="event_msg",payload=dict(type=kind)))+"\n")
+        source=json.dumps({"subagent":{"thread_spawn":{"parent_thread_id":parent}}})
+        db.execute('insert into threads values(?,?,?,?,?,?,0)',(str(path),'sub',child,source,3,stamp.timestamp()))
+    db.commit()
+    logs.scan(dt.date.today())
+    assert logs.counts==[2,2] and logs.latest[2]=="title1"
+    q.command("on")
+    logs.view.read=lambda:ids[1]
+    logs.scan(dt.date.today())
+    assert logs.counts==[1,1] and not logs.hidden
+    assert "2 agents (1 main + 1 sub)" in logs.card(stamp.timestamp(),60)["state"]
     db.close()
     print('privacy tests passed')
