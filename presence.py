@@ -94,10 +94,7 @@ class Logs:
         if now-stamp > 300:
             state = "Idle"
         label = (title or "").strip().replace("\n"," ")[:120] if titles else ""
-        badge = {"Thinking":"1f9e0","Running tools":"1f6e0","Waiting for you":"23f3","Idle":"1f4a4"}[state]
-        assets = dict(large_image="https://cdn.jsdelivr.net/gh/lobehub/lobe-icons@master/packages/static-png/light/codex-color.png",
-                      large_text="Codex", small_text=state,
-                      small_image=f"https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/{badge}.png")
+        assets = dict(large_text="Codex", small_text=state)
         return dict(assets=assets, details=label if len(label)>1 else "Working in Codex",
                     state=f"{self.tokens:,} tokens today · {state}",
                     timestamps={"start":int(now-seconds)})
@@ -105,25 +102,32 @@ class Logs:
 class Artwork:
     def __init__(self):
         self.check_at = 0
-        self.keys = set()
+        self.urls = {}
 
     def apply(self,card,client):
+        import subprocess
         if time.monotonic() >= self.check_at:
-            self.check_at = time.monotonic()+60
+            self.check_at = time.monotonic()+30
             try:
-                import urllib.request
-                with urllib.request.urlopen(f"https://discord.com/api/v10/oauth2/applications/{int(client)}/assets",timeout=3) as response:
-                    self.keys = {entry["name"] for entry in json.load(response)}
-                if self.keys >= {"large","tools","thinking","waiting","idle"}:
-                    self.check_at = float("inf")
+                result = subprocess.check_output(["gh","api","repos/MridulNegi2005/codex-discord-presence/contents/assets"],
+                    creationflags=subprocess.CREATE_NO_WINDOW,timeout=8,stderr=subprocess.DEVNULL)
+                urls = {entry["name"]:entry["download_url"] for entry in json.loads(result)}
+                for name in ("large","thinking","tools","waiting","idle"):
+                    if not urls[name+".png"].startswith("https://raw.githubusercontent.com/MridulNegi2005/codex-discord-presence/"):
+                        raise ValueError()
+                self.urls = urls
+                self.check_at = time.monotonic()+180
             except Exception:
-                pass
+                if not self.urls:
+                    card.pop("assets",None)
+                    return
+        if not self.urls:
+            card.pop("assets",None)
+            return
         assets=card["assets"]
         key={"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[assets["small_text"]]
-        if "large" in self.keys:
-            assets["large_image"]="large"
-        if key in self.keys:
-            assets["small_image"]=key
+        assets["large_image"]=self.urls["large.png"]
+        assets["small_image"]=self.urls[key+".png"]
 
 class Discord:
     def __init__(self, index, client):
@@ -248,14 +252,28 @@ def main():
                 if last!=card or tick-sent>=60:
                     reply = d.publish(card)
                     last,sent = card,tick
-                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],assets=(reply.get("data") or {}).get("assets")))
+                    images=(reply.get("data") or {}).get("assets") or {}
+                    save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
+                    if images and not (ROOT/"verified.json").exists():
+                        import urllib.request
+                        checks={}
+                        for key in ("large_image","small_image"):
+                            value=images.get(key,"")
+                            if value.startswith("mp:external/"):
+                                try:
+                                    with urllib.request.urlopen("https://media.discordapp.net/"+value[3:],timeout=4) as f:
+                                        checks[key]=len(f.read())
+                                except Exception:
+                                    pass
+                        if len(checks)==2:
+                            save(ROOT/"verified.json",checks)
             else:
                 previous = None
         except Exception as e:
             if d:
                 d.f.close()
                 d = None
-            (ROOT/"error.log").write_text(str(dt.datetime.now())+" "+str(e),encoding="utf8")
+            (ROOT/"error.log").write_text(str(dt.datetime.now())+" "+type(e).__name__,encoding="utf8")
         time.sleep(4.5)
     if d:
         d.publish(None)
