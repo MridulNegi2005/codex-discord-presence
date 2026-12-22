@@ -97,7 +97,7 @@ class Logs:
         base = "https://raw.githubusercontent.com/MridulNegi2005/codex-discord-presence/main/assets/"
         badge = {"Thinking":"thinking","Running tools":"tools","Waiting for you":"waiting","Idle":"idle"}[state]
         assets = dict(large_text="Codex", small_text=state,
-                      large_image=base+"large.png", small_image=base+badge+".png")
+                      large_image=base+"large.png", small_image=base.replace("/main/", "/f20ca3366401aad66c8da01f54d4e889bbb6cda8/")+badge+".png")
         return dict(assets=assets, details=label if len(label)>1 else "Working in Codex",
                     state=f"{self.tokens:,} tokens today · {state}",
                     timestamps={"start":int(now-seconds)})
@@ -224,7 +224,7 @@ def main():
                     last,sent = card,tick
                     images=(reply.get("data") or {}).get("assets") or {}
                     save(ROOT/"status.json",dict(updated=str(dt.datetime.now()),state=card["state"],accepted=[k for k in ("large_image","small_image") if images.get(k)]))
-                    if images and not (ROOT/"public-verified.json").exists():
+                    if images and not (ROOT/"flat-verified.json").exists():
                         import urllib.request
                         checks={}
                         for key in ("large_image","small_image"):
@@ -238,7 +238,7 @@ def main():
                                 except Exception:
                                     pass
                         if len(checks)==2:
-                            save(ROOT/"public-verified.json",checks)
+                            save(ROOT/"flat-verified.json",checks)
             else:
                 previous = None
         except Exception as e:
